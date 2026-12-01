@@ -1,5 +1,3 @@
---!nocheck
---!nolint
 -- SM64 Mario CLIENT script: LocalScript in StarterPlayer > StarterPlayerScripts. Needs SM64MarioServer in ServerScriptService.
 -- Single-file build: SM64 movement engine, original animation tables (209 animations), R15 animation driver, and Mario shadow.
 -- Settings are in the Config module near the top of the BUNDLE section (search for  __defs["Core/Config"] ).
