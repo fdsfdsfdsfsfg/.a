@@ -1,16 +1,8 @@
+--!nocheck
+--!nolint
 -- SM64 Mario CLIENT script: LocalScript in StarterPlayer > StarterPlayerScripts. Needs SM64MarioServer in ServerScriptService.
 -- Single-file build: SM64 movement engine, original animation tables (209 animations), R15 animation driver, and Mario shadow.
 -- Settings are in the Config module near the top of the BUNDLE section (search for  __defs["Core/Config"] ).
-
--- ===================== WHO IS MARIO / WHO CAN SEE IT (edit these) =====================
--- Put your Roblox UserId(s) and/or username(s) here. ONLY these players get the Mario engine + moveset.
--- Everyone else's client just watches those players and plays Mario poses on their character (VIEWER_MODE),
--- so your friends see the animations without needing a server script.
--- If both lists are EMPTY, every player who runs this script becomes Mario (fine for testing in your own game).
-local MARIO_USER_IDS = {11338464039}      -- e.g. {123456789}
-local MARIO_USERNAMES = {96flashbacks}     -- e.g. {"YourName"}
-local VIEWER_MODE = true       -- other players' clients animate the Mario player(s)
--- =====================================================================================
 
 local __realRequire = require
 local __defs, __cache = {}, {}
@@ -26608,14 +26600,6 @@ __defs["Core/AvatarAnimator"] = function(script)
 	-- REPLICATE_POSES: other players only see the pose if the body PARTS move (you own your character's parts,
 	-- so their CFrames replicate; joint Transforms do not). When true, the joints are switched off locally and
 	-- every part's CFrame is set directly each frame. Set to false to go back to plain joint Transforms.
-	-- ANIM_ASSETS: animation id -> uploaded Roblox animation (made from the KeyframeSequence files).
-	-- Animations listed here are played through Roblox's Animator, which REPLICATES to other players.
-	-- Any animation NOT listed still uses the local pose driver below, so you can upload them gradually.
-	-- Example:  [72] = "rbxassetid://1234567890",  -- WALKING   (ids/names are in ANIM_ASSETS_template.lua)
-	local ANIM_ASSETS = {
-	}
-	local TRACK_FADE = 0.1
-
 	local REPLICATE_POSES = false -- experimental: see comment above. true = disables joints (needs RequiresNeck off)
 
 	local function findJoint(char, names)
@@ -26758,55 +26742,7 @@ __defs["Core/AvatarAnimator"] = function(script)
 			warn("[SM64] Found character joints: " .. (#names > 0 and table.concat(names, ", ") or "none"))
 		end
 		self.animID = nil
-		local hum = char:FindFirstChildOfClass("Humanoid")
-		self.humAnimator = hum and hum:FindFirstChildOfClass("Animator")
-		self.tracks = {}
-		self.curTrack = nil
-		self.curTrackId = nil
 		return self
-	end
-
-	-- Plays the uploaded Roblox animation for this SM64 animation id (replicates to everyone).
-	-- Returns true if a track is handling this animation, false if the pose driver should be used.
-	function AvatarAnimator:playTrack(info)
-		local assetId = ANIM_ASSETS[info.animID]
-		if not assetId or assetId == "" or not self.humAnimator then
-			if self.curTrack then self.curTrack:Stop(TRACK_FADE) self.curTrack = nil self.curTrackId = nil end
-			return false
-		end
-		local track = self.tracks[info.animID]
-		if not track then
-			local a = Instance.new("Animation")
-			a.AnimationId = assetId
-			local ok, t = pcall(function() return self.humAnimator:LoadAnimation(a) end)
-			if not ok or not t then
-				ANIM_ASSETS[info.animID] = nil
-				warn("[SM64] could not load animation " .. tostring(info.animID) .. ": " .. tostring(t))
-				return false
-			end
-			t.Priority = Enum.AnimationPriority.Action4
-			track = t
-			self.tracks[info.animID] = t
-		end
-		local frame = tonumber(info.animFrame) or 0
-		local accel = tonumber(info.animAccel) or 0
-		local speed = accel ~= 0 and math.abs(accel) / 65536 or 1
-		if self.curTrackId ~= info.animID then
-			if self.curTrack then self.curTrack:Stop(TRACK_FADE) end
-			track:Play(TRACK_FADE, 1, speed)
-			track.TimePosition = math.clamp(frame / 30, 0, math.max(track.Length - 0.001, 0))
-			self.curTrack, self.curTrackId = track, info.animID
-		else
-			if not track.IsPlaying then track:Play(TRACK_FADE, 1, speed) end
-			if math.abs(track.Speed - speed) > 0.01 then track:AdjustSpeed(speed) end
-			-- keep the track locked to the SM64 frame (only correct real drift, so it stays smooth)
-			local len = track.Length
-			local target = math.clamp(frame / 30, 0, math.max(len - 0.001, 0))
-			local drift = math.abs(track.TimePosition - target)
-			if track.Looped and len > 0 then drift = math.min(drift, len - drift) end
-			if drift > 3 / 30 then track.TimePosition = target end
-		end
-		return true
 	end
 
 	function AvatarAnimator:update(m)
@@ -26818,7 +26754,6 @@ __defs["Core/AvatarAnimator"] = function(script)
 			self.animID = info.animID
 			return
 		end
-		if not self.noTracks and self:playTrack(info) then self.animID = info.animID return end -- handled by a replicating Animator track
 		local frame = tonumber(info.animFrame) or 0
 
 		-- 1) forward kinematics through the SM64 skeleton (rotations only, in SM64 model space)
@@ -26867,8 +26802,6 @@ __defs["Core/AvatarAnimator"] = function(script)
 		self.animID = info.animID
 	end
 	function AvatarAnimator:destroy()
-		if self.curTrack then pcall(function() self.curTrack:Stop(0) end) end
-		if self.tracks then for _, t in pairs(self.tracks) do pcall(function() t:Destroy() end) end end
 		if self.replicate and self.partState then
 			for inst, st in pairs(self.partState) do
 				pcall(function()
@@ -27234,110 +27167,6 @@ __defs["Core/Runtime"] = function(script)
 end
 
 
-__defs["Core/Viewer"] = function(script)
-	local Players = game:GetService("Players")
-	local RunService = game:GetService("RunService")
-	local AvatarAnimator = require(script.Parent.AvatarAnimator)
-	local AnimLib = require(script.Parent.AnimLib)
-	local Config = require(script.Parent.Config)
-	local C = require(script.Parent.Constants)
-	local Viewer = {}
-	local band = bit32.band
-	local ID = {
-		IDLE = C.MARIO_ANIM_IDLE_HEAD_CENTER, WALK = C.MARIO_ANIM_WALKING, RUN = C.MARIO_ANIM_RUNNING,
-		JUMP = C.MARIO_ANIM_SINGLE_JUMP, FALL = C.MARIO_ANIM_GENERAL_FALL, LAND = C.MARIO_ANIM_LAND_FROM_SINGLE_JUMP,
-	}
-	local rayParams = RaycastParams.new()
-	rayParams.FilterType = Enum.RaycastFilterType.Exclude
-
-	-- Picks an SM64 animation for a remote Mario player from the motion every client can already see.
-	local function step(st, dt)
-		local hrp = st.hrp
-		if not hrp or not hrp.Parent or dt <= 0 then return end
-		local pos = hrp.Position
-		local vel = (pos - st.lastPos) / dt
-		st.lastPos = pos
-		if vel.Magnitude > 250 then st.vel = Vector3.zero else st.vel = st.vel and st.vel:Lerp(vel, 0.35) or vel end
-		local v = st.vel
-		local horiz = Vector3.new(v.X, 0, v.Z).Magnitude
-		local hum = st.char:FindFirstChildOfClass("Humanoid")
-		local reach = (hum and hum.HipHeight or 2) + hrp.Size.Y * 0.5 + 1.2
-		rayParams.FilterDescendantsInstances = {st.char}
-		local grounded = workspace:Raycast(pos, Vector3.new(0, -reach, 0), rayParams) ~= nil
-
-		local target
-		if not grounded then
-			st.wasAir = true
-			target = v.Y > 0.5 and ID.JUMP or ID.FALL
-		else
-			if st.wasAir then st.wasAir = false st.landTimer = 0.25 end
-			if st.landTimer and st.landTimer > 0 then
-				st.landTimer -= dt
-				target = ID.LAND
-			elseif horiz < 1 then target = ID.IDLE
-			elseif horiz < Config.RUN_AT then target = ID.WALK
-			else target = ID.RUN end
-		end
-		if target ~= st.id then st.id = target st.frame = 0 end
-
-		local rate = 30
-		if st.id == ID.WALK then rate = 30 * math.clamp(horiz / Config.WALK_REF, 0.5, 2)
-		elseif st.id == ID.RUN then rate = 30 * math.clamp(horiz / Config.RUN_REF, 0.5, 2) end
-		st.frame += dt * rate
-		local rec = AnimLib.get(st.id)
-		if rec then
-			local loopEnd = math.max(rec.loopEnd, 1)
-			if st.frame >= loopEnd then
-				if band(rec.flags, 1) ~= 0 then st.frame = loopEnd - 1 -- plays once, hold last frame
-				else st.frame = rec.loopStart + (st.frame - loopEnd) % math.max(loopEnd - rec.loopStart, 1) end
-			end
-		end
-		st.info.animID, st.info.animFrame = st.id, st.frame
-		st.animator:update(st.m)
-	end
-
-	function Viewer.start(isMario, localPlayer)
-		local states = {}
-		local function untrack(p)
-			local st = states[p]
-			if st and st.animator then st.animator:destroy() end
-			states[p] = nil
-		end
-		local function track(p)
-			if p == localPlayer or not isMario(p) then return end
-			local function attach(char)
-				untrack(p)
-				task.spawn(function()
-					local hrp = char:WaitForChild("HumanoidRootPart", 15)
-					char:WaitForChild("UpperTorso", 15)
-					char:WaitForChild("Humanoid", 15)
-					task.wait(0.25)
-					if not hrp or char.Parent == nil or p.Character ~= char then return end
-					local info = {animID = ID.IDLE, animFrame = 0}
-					local st = {char = char, hrp = hrp, lastPos = hrp.Position, id = ID.IDLE, frame = 0, info = info,
-						m = {marioObj = {header = {gfx = {animInfo = info}}}}}
-					st.animator = AvatarAnimator.new(char)
-					st.animator.noTracks = true
-					states[p] = st
-				end)
-			end
-			p.CharacterAdded:Connect(attach)
-			p.CharacterRemoving:Connect(function() untrack(p) end)
-			if p.Character then attach(p.Character) end
-		end
-		for _, p in ipairs(Players:GetPlayers()) do track(p) end
-		Players.PlayerAdded:Connect(track)
-		Players.PlayerRemoving:Connect(untrack)
-		RunService.PreSimulation:Connect(function(dt)
-			for p, st in pairs(states) do
-				local ok, err = pcall(step, st, dt)
-				if not ok then warn("[SM64] viewer error: " .. tostring(err)) states[p] = nil end
-			end
-		end)
-	end
-	return Viewer
-end
-
 for p in pairs(__defs) do
 	local n = __getNode(p)
 	n.WaitForChild = __wait
@@ -27364,16 +27193,4 @@ local G = require(__getNode("Core/G"))
 if rawget(G, "execute_mario_action") == nil then
 	error("[SM64] the engine did not load; failed modules: " .. table.concat(failed, ", "))
 end
-local function isMario(player)
-	if #MARIO_USER_IDS == 0 and #MARIO_USERNAMES == 0 then return true end
-	for _, id in ipairs(MARIO_USER_IDS) do if player.UserId == id then return true end end
-	for _, n in ipairs(MARIO_USERNAMES) do if string.lower(player.Name) == string.lower(n) then return true end end
-	return false
-end
-if isMario(Players.LocalPlayer) then
-	require(__getNode("Core/Runtime")).start(Players.LocalPlayer)
-end
-if VIEWER_MODE then
-	local ok, err = xpcall(function() require(__getNode("Core/Viewer")).start(isMario, Players.LocalPlayer) end, debug.traceback)
-	if not ok then warn("[SM64] viewer failed to start:\n" .. tostring(err)) end
-end
+require(__getNode("Core/Runtime")).start(Players.LocalPlayer)
