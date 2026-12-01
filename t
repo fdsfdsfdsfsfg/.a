@@ -26600,7 +26600,7 @@ __defs["Core/AvatarAnimator"] = function(script)
 	-- REPLICATE_POSES: other players only see the pose if the body PARTS move (you own your character's parts,
 	-- so their CFrames replicate; joint Transforms do not). When true, the joints are switched off locally and
 	-- every part's CFrame is set directly each frame. Set to false to go back to plain joint Transforms.
-	local REPLICATE_POSES = true
+	local REPLICATE_POSES = false -- experimental: see comment above. true = disables joints (needs RequiresNeck off)
 
 	local function findJoint(char, names)
 		if type(names) == "string" then names = {names} end
@@ -26689,6 +26689,12 @@ __defs["Core/AvatarAnimator"] = function(script)
 		self.replicate = REPLICATE_POSES and hrp ~= nil
 		self.partState = {}
 		if self.replicate then
+			-- a Humanoid dies when its Neck joint is broken, so switch that check off first
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if hum then
+				self.partState[hum] = {requiresNeck = hum.RequiresNeck}
+				hum.RequiresNeck = false
+			end
 			for _, e in ipairs(order) do
 				local j = e.joint
 				self.partState[j] = j.Enabled
@@ -26799,7 +26805,9 @@ __defs["Core/AvatarAnimator"] = function(script)
 		if self.replicate and self.partState then
 			for inst, st in pairs(self.partState) do
 				pcall(function()
-					if typeof(st) == "table" then inst.Massless = st.massless else inst.Enabled = st end
+					if typeof(st) == "table" then
+						if st.requiresNeck ~= nil then inst.RequiresNeck = st.requiresNeck else inst.Massless = st.massless end
+					else inst.Enabled = st end
 				end)
 			end
 		end
