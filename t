@@ -26600,7 +26600,7 @@ __defs["Core/AvatarAnimator"] = function(script)
 	-- REPLICATE_POSES: other players only see the pose if the body PARTS move (you own your character's parts,
 	-- so their CFrames replicate; joint Transforms do not). When true, the joints are switched off locally and
 	-- every part's CFrame is set directly each frame. Set to false to go back to plain joint Transforms.
-	local REPLICATE_POSES = false -- experimental: see comment above. true = disables joints (needs RequiresNeck off)
+	local REPLICATE_POSES = true -- experimental: see comment above. true = disables joints (needs RequiresNeck off)
 
 	local function findJoint(char, names)
 		if type(names) == "string" then names = {names} end
